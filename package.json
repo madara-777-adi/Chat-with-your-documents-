@@ -1,0 +1,12 @@
+{
+  "name": "chat-with-your-documents",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace backend && npm run build --workspace frontend"
+  }
+}
