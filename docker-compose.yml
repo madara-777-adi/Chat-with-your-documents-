@@ -23,6 +23,11 @@ services:
       PORT: 4000
       DATABASE_URL: postgres://${POSTGRES_USER:-documents}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-documents}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_CHAT_MODEL: ${GEMINI_CHAT_MODEL:-gemini-2.5-flash}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
+      CHAT_SIMILARITY_THRESHOLD: ${CHAT_SIMILARITY_THRESHOLD:-0.35}
     ports:
       - "${BACKEND_PORT:-4000}:4000"
     depends_on:

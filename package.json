@@ -7,6 +7,7 @@
     "frontend"
   ],
   "scripts": {
-    "build": "npm run build --workspace backend && npm run build --workspace frontend"
+    "build": "npm run build --workspace backend && npm run build --workspace frontend",
+    "eval": "npm run eval --workspace @chat-with-your-documents/backend"
   }
 }
