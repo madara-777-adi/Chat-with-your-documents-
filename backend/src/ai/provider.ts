@@ -11,6 +11,7 @@ export type GenerateRequest = {
 
 export interface AiProvider {
   embed(text: string): Promise<number[]>;
+  embedMany?(texts: string[]): Promise<number[][]>;
   generate(request: GenerateRequest): Promise<string>;
 }
 

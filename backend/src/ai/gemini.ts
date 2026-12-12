@@ -6,6 +6,10 @@ type GeminiEmbeddingResponse = {
   };
 };
 
+type GeminiBatchEmbedding = {
+  values?: unknown;
+};
+
 type GeminiGenerationResponse = {
   candidates?: Array<{
     content?: {
@@ -15,6 +19,23 @@ type GeminiGenerationResponse = {
     };
   }>;
 };
+
+function isValidVector(values: unknown): values is number[] {
+  return (
+    Array.isArray(values) &&
+    values.length === 768 &&
+    values.every(
+      (value): value is number =>
+        typeof value === "number" && Number.isFinite(value),
+    )
+  );
+}
+
+function hasValidVector(
+  embedding: GeminiBatchEmbedding,
+): embedding is { values: number[] } {
+  return isValidVector(embedding.values);
+}
 
 function getApiKey(): string {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -62,17 +83,33 @@ export const geminiProvider: AiProvider = {
       outputDimensionality: 768,
     })) as GeminiEmbeddingResponse;
     const values = response.embedding?.values;
-    if (
-      !Array.isArray(values) ||
-      values.length !== 768 ||
-      !values.every(
-        (value): value is number =>
-          typeof value === "number" && Number.isFinite(value),
-      )
-    ) {
+    if (!isValidVector(values)) {
       throw new Error("Gemini returned an invalid question embedding.");
     }
     return values;
+  },
+
+  async embedMany(texts) {
+    const model = getModel("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001");
+    const response = (await postJson(
+      geminiEndpoint(model, "batchEmbedContents"),
+      {
+        requests: texts.map((text) => ({
+          model: `models/${model}`,
+          content: { parts: [{ text }] },
+          outputDimensionality: 768,
+        })),
+      },
+    )) as { embeddings?: GeminiBatchEmbedding[] };
+    const embeddings = response.embeddings;
+    if (
+      !Array.isArray(embeddings) ||
+      embeddings.length !== texts.length ||
+      !embeddings.every(hasValidVector)
+    ) {
+      throw new Error("Gemini returned invalid document embeddings.");
+    }
+    return embeddings.map(({ values }) => values);
   },
 
   async generate(request) {

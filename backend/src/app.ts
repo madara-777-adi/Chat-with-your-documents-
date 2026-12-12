@@ -6,10 +6,17 @@ import { authRouter } from "./auth/routes.js";
 import { requireAuth } from "./auth/middleware.js";
 import { createChatRouter } from "./chat/routes.js";
 import { pool } from "./db/pool.js";
+import { createDocumentsRouter } from "./documents/routes.js";
+import { getUploadDirectory } from "./documents/storage.js";
+
+type AppOptions = {
+  uploadDirectory?: string;
+};
 
 export function createApp(
   aiProvider: AiProvider = getAiProvider(),
   similarityThreshold?: number,
+  options: AppOptions = {},
 ) {
   const app = express();
 
@@ -22,6 +29,14 @@ export function createApp(
 
   app.use("/auth", authRouter);
   app.use("/chat", createChatRouter(pool, aiProvider, similarityThreshold));
+  app.use(
+    "/documents",
+    createDocumentsRouter(
+      pool,
+      aiProvider,
+      options.uploadDirectory ?? getUploadDirectory(),
+    ),
+  );
 
   app.get("/me", requireAuth, async (request, response) => {
     const result = await pool.query<{ id: string; email: string }>(
@@ -35,23 +50,6 @@ export function createApp(
     }
 
     response.status(200).json({ user });
-  });
-
-  app.get("/documents", requireAuth, async (request, response) => {
-    const result = await pool.query<{
-      id: string;
-      name: string;
-      version: number;
-      status: "processing" | "ready" | "failed";
-      created_at: Date;
-    }>(
-      `SELECT id, name, version, status, created_at
-       FROM documents
-       WHERE user_id = $1
-       ORDER BY created_at DESC`,
-      [request.user.id],
-    );
-    response.status(200).json({ documents: result.rows });
   });
 
   const errorHandler: ErrorRequestHandler = (error, _request, response, next) => {
