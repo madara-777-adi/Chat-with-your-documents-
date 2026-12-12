@@ -21,7 +21,9 @@ type GeminiGenerationResponse = {
         text?: unknown;
       }>;
     };
+    finishReason?: string;
   }>;
+  promptFeedback?: unknown;
 };
 
 function isValidVector(values: unknown, dimension: number): values is number[] {
@@ -123,29 +125,41 @@ export const geminiProvider: AiProvider = {
 
   async generate(request) {
     const model = getModel("GEMINI_CHAT_MODEL", "gemini-2.5-flash");
+    const requestBody = {
+      systemInstruction: {
+        parts: [{ text: request.systemInstruction }],
+      },
+      contents: [
+        ...request.history.flatMap((turn) => [
+          { role: "user", parts: [{ text: turn.question }] },
+          { role: "model", parts: [{ text: turn.answer }] },
+        ]),
+        {
+          role: "user",
+          parts: [{ text: request.userPrompt }],
+        },
+      ],
+      generationConfig: { temperature: 0.2 },
+    };
     const response = (await postJson(
       geminiEndpoint(model, "generateContent"),
-      {
-        systemInstruction: {
-          parts: [{ text: request.systemInstruction }],
-        },
-        contents: [
-          ...request.history.flatMap((turn) => [
-            { role: "user", parts: [{ text: turn.question }] },
-            { role: "model", parts: [{ text: turn.answer }] },
-          ]),
-          {
-            role: "user",
-            parts: [{ text: request.userPrompt }],
-          },
-        ],
-        generationConfig: { temperature: 0.2 },
-      },
+      requestBody,
     )) as GeminiGenerationResponse;
-    const text = response.candidates?.[0]?.content?.parts
+    const candidate = response.candidates?.[0];
+    const text = candidate?.content?.parts
       ?.map((part) => part.text)
       .filter((part): part is string => typeof part === "string")
       .join("");
+    if (process.env.CHAT_DEBUG_PROMPT === "true") {
+      console.info("Gemini prompt debug", {
+        systemInstruction: requestBody.systemInstruction,
+        contents: requestBody.contents,
+        generationConfig: requestBody.generationConfig,
+        finishReason: candidate?.finishReason ?? null,
+        promptFeedback: response.promptFeedback ?? null,
+        rawAnswerText: text ?? "",
+      });
+    }
     if (!text?.trim()) {
       throw new Error("Gemini returned an empty chat response.");
     }
