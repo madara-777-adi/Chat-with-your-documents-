@@ -75,12 +75,22 @@ export async function retrieveRelevantChunks(
     [userId, embedding],
   );
 
-  return result.rows.filter(
+  const passingChunks = result.rows.filter(
     ({ similarity }) =>
       similarity !== null &&
       Number.isFinite(Number(similarity)) &&
       Number(similarity) >= threshold,
   );
+  console.info("Chat retrieval diagnostics", {
+    threshold,
+    topRetrievedChunks: result.rows.map(({ id, page, similarity }) => ({
+      id,
+      page,
+      similarity,
+    })),
+    passedThresholdCount: passingChunks.length,
+  });
+  return passingChunks;
 }
 
 function formatExcerptBlock(
@@ -178,6 +188,11 @@ export async function answerQuestion(
     })),
   });
   const validated = extractValidCitations(generated, chunks);
+  console.info("Chat generation diagnostics", {
+    rawAnswerLength: generated.length,
+    rawCitationMarkers: [...new Set(generated.match(/\[S\d+\]/g) ?? [])],
+    survivingCitationMarkers: validated.citations.map(({ id }) => id),
+  });
   if (validated.citations.length === 0 || !validated.answer) {
     return { answer: NOT_FOUND_ANSWER, citations: [] };
   }
