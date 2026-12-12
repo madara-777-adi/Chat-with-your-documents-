@@ -51,8 +51,14 @@ export function DashboardContent({ email }: { email: string }) {
           </p>
         )}
         <p className="mt-8 text-sm text-slate-500">
-          Document upload and chat are coming soon.
+          Document upload and parsing are coming soon.
         </p>
+        <Link
+          href="/chat"
+          className="mt-6 inline-flex rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-800"
+        >
+          Open chat
+        </Link>
       </section>
     </main>
   );
