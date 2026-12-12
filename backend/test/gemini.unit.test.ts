@@ -42,13 +42,19 @@ describe("Gemini embeddings", () => {
     expect(await geminiProvider.embedMany?.(["one", "two"])).toHaveLength(2);
     for (const [, init] of fetchMock.mock.calls) {
       const body = JSON.parse(String(init?.body)) as {
+        taskType?: string;
         outputDimensionality?: number;
-        requests?: Array<{ outputDimensionality: number }>;
+        requests?: Array<{ outputDimensionality: number; taskType: string }>;
       };
       if (body.requests) {
+        expect(body.requests.map(({ taskType }) => taskType)).toEqual([
+          "RETRIEVAL_DOCUMENT",
+          "RETRIEVAL_DOCUMENT",
+        ]);
         expect(body.requests.map(({ outputDimensionality }) => outputDimensionality))
           .toEqual([768, 768]);
       } else {
+        expect(body.taskType).toBe("RETRIEVAL_QUERY");
         expect(body.outputDimensionality).toBe(768);
       }
     }

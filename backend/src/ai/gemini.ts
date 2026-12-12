@@ -86,6 +86,7 @@ export const geminiProvider: AiProvider = {
     const response = (await postJson(geminiEndpoint(model, "embedContent"), {
       model: `models/${model}`,
       content: { parts: [{ text }] },
+      taskType: "RETRIEVAL_QUERY",
       outputDimensionality: dimension,
     })) as GeminiEmbeddingResponse;
     const values = response.embedding?.values;
@@ -104,6 +105,7 @@ export const geminiProvider: AiProvider = {
         requests: texts.map((text) => ({
           model: `models/${model}`,
           content: { parts: [{ text }] },
+          taskType: "RETRIEVAL_DOCUMENT",
           outputDimensionality: dimension,
         })),
       },
