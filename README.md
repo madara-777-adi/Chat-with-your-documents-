@@ -72,13 +72,15 @@ token otherwise expires after seven days.
 
 Chat uses a small provider interface in `backend/src/ai/`; Gemini is the
 default provider and reads its key and model names from environment variables.
-Question embeddings are 768-dimensional to match the pgvector schema. Chat
-retrieval is one SQL query, scoped with the authenticated `req.user.id`, limited
-to eight chunks, and filtered by `CHAT_SIMILARITY_THRESHOLD`. Only ready chunks
-from the newest ready version of each same-name document are eligible. The
-model receives excerpts as delimited untrusted data and has no tools. The
-server validates every returned `[S#]` against retrieved excerpts before
-returning document, version, page, and exact excerpt text as structured
+Embedding calls use `EMBEDDING_DIM` (default `768`) and reject vectors that
+don't match it before serialization. It must match the database's
+`vector(768)` column; changing it requires a corresponding schema migration.
+Chat retrieval is one SQL query, scoped with the authenticated `req.user.id`,
+limited to eight chunks, and filtered by `CHAT_SIMILARITY_THRESHOLD`. Only
+ready chunks from the newest ready version of each same-name document are
+eligible. The model receives excerpts as delimited untrusted data and has no
+tools. The server validates every returned `[S#]` against retrieved excerpts
+before returning document, version, page, and exact excerpt text as structured
 citations.
 
 Every document read is authenticated and scoped in SQL using the user ID set by

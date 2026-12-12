@@ -1,4 +1,8 @@
-import type { AiProvider, GenerateRequest } from "./provider.js";
+import {
+  getEmbeddingDimension,
+  type AiProvider,
+  type GenerateRequest,
+} from "./provider.js";
 
 type GeminiEmbeddingResponse = {
   embedding?: {
@@ -20,10 +24,10 @@ type GeminiGenerationResponse = {
   }>;
 };
 
-function isValidVector(values: unknown): values is number[] {
+function isValidVector(values: unknown, dimension: number): values is number[] {
   return (
     Array.isArray(values) &&
-    values.length === 768 &&
+    values.length === dimension &&
     values.every(
       (value): value is number =>
         typeof value === "number" && Number.isFinite(value),
@@ -33,8 +37,9 @@ function isValidVector(values: unknown): values is number[] {
 
 function hasValidVector(
   embedding: GeminiBatchEmbedding,
+  dimension: number,
 ): embedding is { values: number[] } {
-  return isValidVector(embedding.values);
+  return isValidVector(embedding.values, dimension);
 }
 
 function getApiKey(): string {
@@ -76,20 +81,22 @@ async function postJson(url: URL, body: unknown): Promise<unknown> {
 
 export const geminiProvider: AiProvider = {
   async embed(text) {
+    const dimension = getEmbeddingDimension();
     const model = getModel("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001");
     const response = (await postJson(geminiEndpoint(model, "embedContent"), {
       model: `models/${model}`,
       content: { parts: [{ text }] },
-      outputDimensionality: 768,
+      outputDimensionality: dimension,
     })) as GeminiEmbeddingResponse;
     const values = response.embedding?.values;
-    if (!isValidVector(values)) {
+    if (!isValidVector(values, dimension)) {
       throw new Error("Gemini returned an invalid question embedding.");
     }
     return values;
   },
 
   async embedMany(texts) {
+    const dimension = getEmbeddingDimension();
     const model = getModel("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001");
     const response = (await postJson(
       geminiEndpoint(model, "batchEmbedContents"),
@@ -97,7 +104,7 @@ export const geminiProvider: AiProvider = {
         requests: texts.map((text) => ({
           model: `models/${model}`,
           content: { parts: [{ text }] },
-          outputDimensionality: 768,
+          outputDimensionality: dimension,
         })),
       },
     )) as { embeddings?: GeminiBatchEmbedding[] };
@@ -105,7 +112,7 @@ export const geminiProvider: AiProvider = {
     if (
       !Array.isArray(embeddings) ||
       embeddings.length !== texts.length ||
-      !embeddings.every(hasValidVector)
+      !embeddings.every((embedding) => hasValidVector(embedding, dimension))
     ) {
       throw new Error("Gemini returned invalid document embeddings.");
     }
