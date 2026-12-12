@@ -2,11 +2,11 @@
 
 ## Run locally
 
-Copy `.env.example` to `.env`, replace `JWT_SECRET` with a random value of at
-least 32 characters, then start the services:
+The setup script creates `.env` from `.env.example` if it is missing, replacing
+the JWT placeholder with a random secret. Then start the services:
 
 ```sh
-docker compose up --build
+node scripts/setup && docker compose up --build
 ```
 
 The frontend is available at http://localhost:3000 and the backend health
@@ -88,14 +88,19 @@ the auth middleware. Chunks reference both their document and its owner, and
 cascade on document or user deletion. Do not build document queries from a
 user ID supplied by the request.
 
-Uploads are validated by extension, content signature, UTF-8 validity, and
-size before a `processing` row is returned. Parsing and embedding run
-asynchronously; failures are reported on the document status. Replacing a
-document name stages a new version while retaining the old ready version, then
-in one transaction inserts the new chunks, deletes older-version chunks and
-rows, and marks the replacement ready. Failed replacements leave the old
-version and its file intact. Deleting a document removes all versions, chunks,
-and stored files for that name.
+Uploads are validated from the PDF signature or UTF-8 text content, with
+extension mismatches rejected, before a `processing` row is returned. Parsing
+and embedding run asynchronously; failures are reported on the document
+status. Replacing a document name stages a new version while retaining the old
+ready version, then in one transaction inserts the new chunks, deletes
+older-version chunks and rows, and marks the replacement ready. Failed
+replacements leave the old version and its file intact. Deleting a document
+removes all versions, chunks,
+and stored files for that name. Original files are held in the persistent
+Docker volume; each ready document records its file path and page count.
+Chunks are page-local, target 800 characters with 100 characters of overlap,
+and keep Markdown table rows intact. Embedding batches retry transient
+failures with exponential backoff.
 
 ## Product rules
 
@@ -114,4 +119,6 @@ and stored files for that name.
 
 PDF table detection uses text positioning and spacing heuristics. It works for
 aligned text-based tables but may misidentify columns in irregular layouts;
-image-based tables are not OCR'd. Each page must contain extractable text.
+image-based tables are not OCR'd. Pages with fewer than ten non-whitespace
+characters of extracted text are treated as unreadable. Fully scanned PDFs
+fail with: `This looks like a scanned PDF; scanned files are not supported yet`.
