@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import jwt from "jsonwebtoken";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type { AiProvider } from "../src/ai/provider.js";
 import { createApp } from "../src/app.js";
@@ -95,12 +95,12 @@ function upload(
     .attach("file", contents, { filename });
 }
 
-async function getStorageKey(documentId: string): Promise<string> {
-  const result = await pool.query<{ storage_key: string }>(
-    "SELECT storage_key FROM documents WHERE id = $1",
+async function getFilePath(documentId: string): Promise<string> {
+  const result = await pool.query<{ file_path: string }>(
+    "SELECT file_path FROM documents WHERE id = $1",
     [documentId],
   );
-  return result.rows[0].storage_key;
+  return result.rows[0].file_path;
 }
 
 describe("document upload, indexing, versioning, and deletion", () => {
@@ -141,11 +141,16 @@ describe("document upload, indexing, versioning, and deletion", () => {
       page: number;
       content: string;
       embedding: string;
+      page_count: number;
     }>(
-      `SELECT page, content, embedding::text AS embedding
+      `SELECT chunks.page, chunks.content, chunks.embedding::text AS embedding,
+         documents.page_count
        FROM chunks
-       WHERE user_id = $1
-       ORDER BY page, created_at`,
+       JOIN documents
+         ON documents.id = chunks.document_id
+        AND documents.user_id = chunks.user_id
+       WHERE chunks.user_id = $1
+       ORDER BY chunks.page, chunks.created_at`,
       [userId],
     );
 
@@ -159,6 +164,7 @@ describe("document upload, indexing, versioning, and deletion", () => {
       content: "PageTwoMarker",
     });
     expect(stored.rows[0].embedding.slice(1, -1).split(",")).toHaveLength(768);
+    expect(stored.rows[0].page_count).toBe(2);
   });
 
   it("keeps an existing ready version and its chunks when a re-upload fails", async () => {
@@ -172,7 +178,7 @@ describe("document upload, indexing, versioning, and deletion", () => {
     expect((await waitForStatus(agent, first.body.document.id)).status).toBe(
       "ready",
     );
-    const oldStorageKey = await getStorageKey(first.body.document.id);
+    const oldStorageKey = await getFilePath(first.body.document.id);
 
     const scannedPdf = createPdf(["q 50 50 200 200 re f Q"]);
     const replacement = await upload(agent, "manual.pdf", scannedPdf).expect(
@@ -181,7 +187,9 @@ describe("document upload, indexing, versioning, and deletion", () => {
     const failed = await waitForStatus(agent, replacement.body.document.id);
 
     expect(failed.status).toBe("failed");
-    expect(failed.errorMessage).toContain("no extractable text");
+    expect(failed.errorMessage).toBe(
+      "This looks like a scanned PDF; scanned files are not supported yet",
+    );
     const rows = await pool.query<{
       version: number;
       status: string;
@@ -219,7 +227,7 @@ describe("document upload, indexing, versioning, and deletion", () => {
     expect((await waitForStatus(agent, old.body.document.id)).status).toBe(
       "ready",
     );
-    const oldStorageKey = await getStorageKey(old.body.document.id);
+    const oldStorageKey = await getFilePath(old.body.document.id);
 
     const newContents = Buffer.from("# Notes\n\nNew version text.");
     const replacement = await upload(agent, "notes.md", newContents).expect(
@@ -267,7 +275,7 @@ describe("document upload, indexing, versioning, and deletion", () => {
     expect((await waitForStatus(owner.agent, uploaded.body.document.id)).status).toBe(
       "ready",
     );
-    const storageKey = await getStorageKey(uploaded.body.document.id);
+    const storageKey = await getFilePath(uploaded.body.document.id);
 
     await otherUser.agent.get(`/documents/${uploaded.body.document.id}`).expect(404);
     await otherUser.agent
@@ -301,6 +309,18 @@ describe("document upload, indexing, versioning, and deletion", () => {
     await upload(agent, "not-a-pdf.pdf", Buffer.from("not a PDF")).expect(400);
     await upload(
       agent,
+      "text-disguised-as-pdf.pdf",
+      Buffer.from("This is text, not a PDF."),
+    ).expect(400);
+    await upload(
+      agent,
+      "pdf-disguised-as-markdown.md",
+      createPdf([
+        textPage([{ text: "This is a PDF file.", x: 50, y: 740 }]),
+      ]),
+    ).expect(400);
+    await upload(
+      agent,
       "too-large.txt",
       Buffer.alloc(maxUploadBytes + 1, 0x61),
     ).expect(413);
@@ -318,8 +338,8 @@ describe("document upload, indexing, versioning, and deletion", () => {
     ).expect(202);
     const scannedStatus = await waitForStatus(agent, scanned.body.document.id);
     expect(scannedStatus.status).toBe("failed");
-    expect(scannedStatus.errorMessage).toContain(
-      "scanned or image-only PDFs are not supported",
+    expect(scannedStatus.errorMessage).toBe(
+      "This looks like a scanned PDF; scanned files are not supported yet",
     );
 
     const oversizedPdf = createPdf(
@@ -347,5 +367,43 @@ describe("document upload, indexing, versioning, and deletion", () => {
       40,
     );
     expect(chunks).toContain(largeRow);
+  });
+
+  it("uses roughly 800-character chunks with overlapping sentence context", () => {
+    const sentence =
+      "This sentence is a stable sentence boundary and carries useful context for retrieval. ";
+    const chunks = chunkPageText(sentence.repeat(24));
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.every((chunk) => chunk.length <= 800)).toBe(true);
+    const lastSentence = chunks[0].slice(
+      chunks[0].lastIndexOf("This sentence is a stable sentence boundary"),
+    );
+    expect(chunks[1].startsWith(lastSentence)).toBe(true);
+  });
+
+  it("retries failed embedding batches before marking a document ready", async () => {
+    const provider = createTestProvider();
+    const embedMany = vi
+      .fn<NonNullable<AiProvider["embedMany"]>>()
+      .mockRejectedValueOnce(new Error("temporary provider failure"))
+      .mockImplementation(async (texts) => texts.map(() => embedding));
+    const app = createApp(
+      { ...provider, embedMany },
+      0.25,
+      { uploadDirectory },
+    );
+    const { userId, agent } = createAgent(app);
+    await createUser(userId);
+
+    const uploaded = await upload(
+      agent,
+      "retry.txt",
+      Buffer.from("Retry the embedding batch after a temporary failure."),
+    ).expect(202);
+    const finished = await waitForStatus(agent, uploaded.body.document.id);
+
+    expect(finished.status).toBe("ready");
+    expect(embedMany).toHaveBeenCalledTimes(2);
   });
 });

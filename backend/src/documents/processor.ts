@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { setTimeout as delay } from "node:timers/promises";
 import type { AiProvider } from "../ai/provider.js";
 import { vectorLiteral } from "../ai/provider.js";
 import { chunkPageText, parseDocument } from "./parser.js";
@@ -18,6 +19,35 @@ type PreparedChunk = {
   embedding: string;
 };
 
+const maxEmbeddingAttempts = 3;
+const initialRetryDelayMs = 100;
+
+async function embedBatchWithRetry(
+  batch: Array<{ page: number; content: string }>,
+  provider: AiProvider,
+): Promise<number[][]> {
+  for (let attempt = 1; attempt <= maxEmbeddingAttempts; attempt += 1) {
+    try {
+      const embeddings = provider.embedMany
+        ? await provider.embedMany(batch.map(({ content }) => content))
+        : await Promise.all(
+            batch.map(({ content }) => provider.embed(content)),
+          );
+      if (embeddings.length !== batch.length) {
+        throw new Error("The embedding provider returned an incomplete batch.");
+      }
+      embeddings.forEach((embedding) => vectorLiteral(embedding));
+      return embeddings;
+    } catch (error) {
+      if (attempt === maxEmbeddingAttempts) {
+        throw error;
+      }
+      await delay(initialRetryDelayMs * 2 ** (attempt - 1));
+    }
+  }
+  throw new Error("Embedding retries ended unexpectedly.");
+}
+
 async function prepareChunks(
   pages: Awaited<ReturnType<typeof parseDocument>>,
   provider: AiProvider,
@@ -32,15 +62,7 @@ async function prepareChunks(
   const vectors: number[][] = [];
   for (let offset = 0; offset < textChunks.length; offset += 100) {
     const batch = textChunks.slice(offset, offset + 100);
-    const batchVectors = provider.embedMany
-      ? await provider.embedMany(batch.map(({ content }) => content))
-      : await Promise.all(
-          batch.map(({ content }) => provider.embed(content)),
-        );
-    if (batchVectors.length !== batch.length) {
-      throw new Error("The embedding provider returned an incomplete batch.");
-    }
-    vectors.push(...batchVectors);
+    vectors.push(...(await embedBatchWithRetry(batch, provider)));
   }
 
   return textChunks.map((chunk, index) => ({
@@ -54,6 +76,7 @@ async function replaceDocumentVersion(
   userId: string,
   documentId: string,
   chunks: PreparedChunk[],
+  pageCount: number,
 ): Promise<string[]> {
   const client = await pool.connect();
   let transactionStarted = false;
@@ -94,20 +117,20 @@ async function replaceDocumentVersion(
          AND old_documents.version < $3`,
       [userId, current.name, current.version],
     );
-    const deletedDocuments = await client.query<{ storage_key: string | null }>(
+    const deletedDocuments = await client.query<{ file_path: string | null }>(
       `DELETE FROM documents
        WHERE user_id = $1
          AND name = $2
          AND id <> $3
          AND version < $4
-       RETURNING storage_key`,
+       RETURNING file_path`,
       [userId, current.name, documentId, current.version],
     );
     const updated = await client.query(
       `UPDATE documents
-       SET status = 'ready', error_message = NULL
+       SET status = 'ready', error_message = NULL, page_count = $3
        WHERE id = $1 AND user_id = $2 AND status = 'processing'`,
-      [documentId, userId],
+      [documentId, userId, pageCount],
     );
     if (updated.rowCount !== 1) {
       throw new Error("Upload state changed before processing completed.");
@@ -115,7 +138,7 @@ async function replaceDocumentVersion(
     await client.query("COMMIT");
     transactionStarted = false;
     return deletedDocuments.rows
-      .map(({ storage_key }) => storage_key)
+      .map(({ file_path }) => file_path)
       .filter((key): key is string => key !== null);
   } catch (error) {
     if (transactionStarted) {
@@ -144,6 +167,7 @@ export async function processDocumentUpload(
       userId,
       documentId,
       chunks,
+      pages.length,
     );
 
     for (const storageKey of replacedFileKeys) {

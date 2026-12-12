@@ -60,16 +60,16 @@ function validateUpload(file: Express.Multer.File): {
   }
 
   const header = file.buffer.subarray(0, 1024).toString("latin1");
-  if (extension === "pdf" && !header.includes(pdfSignature)) {
-    throw new UploadRequestError("The PDF file signature is invalid.", 400);
+  const isPdf = header.includes(pdfSignature);
+  if (isPdf !== (extension === "pdf")) {
+    throw new UploadRequestError(
+      isPdf
+        ? "The file extension does not match its PDF content."
+        : "The PDF file signature is invalid.",
+      400,
+    );
   }
-  if (extension !== "pdf") {
-    if (header.includes(pdfSignature)) {
-      throw new UploadRequestError(
-        "The file extension does not match its PDF content.",
-        400,
-      );
-    }
+  if (!isPdf) {
     let text: string;
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(file.buffer);
@@ -184,7 +184,7 @@ async function createProcessingDocument(
     const version = versionResult.rows[0].version;
     const inserted = await client.query<DocumentSummary>(
       `INSERT INTO documents
-         (id, user_id, name, version, status, content_hash, storage_key)
+         (id, user_id, name, version, status, content_hash, file_path)
        VALUES ($1, $2, $3, $4, 'processing', $5, $6)
        RETURNING id, name, version, status, created_at,
          error_message AS "errorMessage"`,
@@ -333,15 +333,15 @@ export function createDocumentsRouter(
         return;
       }
 
-      const filesResult = await client.query<{ storage_key: string | null }>(
-        `SELECT storage_key
+      const filesResult = await client.query<{ file_path: string | null }>(
+        `SELECT file_path
          FROM documents
          WHERE user_id = $1 AND name = $2
          FOR UPDATE`,
         [request.user.id, document.name],
       );
       storageKeys = filesResult.rows
-        .map(({ storage_key }) => storage_key)
+        .map(({ file_path }) => file_path)
         .filter((key): key is string => key !== null);
       await client.query(
         `DELETE FROM chunks
