@@ -124,7 +124,7 @@ export const geminiProvider: AiProvider = {
   },
 
   async generate(request) {
-    const model = getModel("GEMINI_CHAT_MODEL", "gemini-2.5-flash");
+    const model = getModel("GEMINI_CHAT_MODEL", "gemini-3.5-flash");
     const requestBody = {
       systemInstruction: {
         parts: [{ text: request.systemInstruction }],
