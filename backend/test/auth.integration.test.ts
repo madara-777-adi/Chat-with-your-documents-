@@ -5,7 +5,8 @@ import { app } from "../src/app.js";
 import { runMigrations } from "../src/db/migrations.js";
 import { pool } from "../src/db/pool.js";
 
-process.env.JWT_SECRET ??= "integration-test-secret-that-is-at-least-32-characters";
+process.env.JWT_SECRET ??=
+  "integration-test-secret-that-is-at-least-32-characters";
 
 const createdUserIds: string[] = [];
 
@@ -54,10 +55,13 @@ describe("authentication and user data isolation", () => {
     expect(signupResponse.headers["set-cookie"]?.[0]).toMatch(/HttpOnly/i);
     expect(signupResponse.headers["set-cookie"]?.[0]).toMatch(/SameSite=Lax/i);
     await agent.post("/auth/logout").expect(200);
-    await agent.post("/auth/login").send({
-      email,
-      password: "correct-horse-battery-staple",
-    }).expect(200);
+    await agent
+      .post("/auth/login")
+      .send({
+        email,
+        password: "correct-horse-battery-staple",
+      })
+      .expect(200);
     await agent.get("/me").expect(200, { user });
     await agent.post("/auth/logout").expect(200);
     await agent.get("/me").expect(401);
@@ -95,19 +99,21 @@ describe("authentication and user data isolation", () => {
   });
 
   it("uses the same login error for unknown emails and wrong passwords", async () => {
-    const unknownEmail = `missing-${randomUUID()}@example.test`;
-    const first = await request(app).post("/auth/login").send({
-      email: unknownEmail,
-      password: "correct-horse-battery-staple",
-    });
-    const second = await request(app).post("/auth/login").send({
-      email: `also-missing-${randomUUID()}@example.test`,
+    const { user } = await signup(`real-${randomUUID()}@example.test`);
+
+    const unknown = await request(app)
+      .post("/auth/login")
+      .send({
+        email: `missing-${randomUUID()}@example.test`,
+        password: "correct-horse-battery-staple",
+      });
+    const wrongPassword = await request(app).post("/auth/login").send({
+      email: user.email,
       password: "incorrect-password",
     });
 
-    expect(first.status).toBe(401);
-    expect(first.body).toEqual({ error: "Invalid email or password." });
-    expect(second.status).toBe(401);
-    expect(second.body).toEqual(first.body);
+    expect(unknown.status).toBe(401);
+    expect(wrongPassword.status).toBe(401);
+    expect(wrongPassword.body).toEqual(unknown.body);
   });
 });
