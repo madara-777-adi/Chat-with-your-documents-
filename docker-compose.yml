@@ -28,11 +28,14 @@ services:
       GEMINI_CHAT_MODEL: ${GEMINI_CHAT_MODEL:-gemini-2.5-flash}
       GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
       CHAT_SIMILARITY_THRESHOLD: ${CHAT_SIMILARITY_THRESHOLD:-0.35}
+      UPLOAD_DIR: ${UPLOAD_DIR:-/app/backend/uploads}
     ports:
       - "${BACKEND_PORT:-4000}:4000"
     depends_on:
       postgres:
         condition: service_healthy
+    volumes:
+      - document_uploads:/app/backend/uploads
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 5s
@@ -53,3 +56,4 @@ services:
 
 volumes:
   postgres_data:
+  document_uploads:

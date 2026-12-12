@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { DocumentsPanel } from "./DocumentsPanel";
 
 export function DashboardContent({ email }: { email: string }) {
   const router = useRouter();
@@ -50,9 +51,6 @@ export function DashboardContent({ email }: { email: string }) {
             {error}
           </p>
         )}
-        <p className="mt-8 text-sm text-slate-500">
-          Document upload and parsing are coming soon.
-        </p>
         <Link
           href="/chat"
           className="mt-6 inline-flex rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-800"
@@ -60,6 +58,7 @@ export function DashboardContent({ email }: { email: string }) {
           Open chat
         </Link>
       </section>
+      <DocumentsPanel />
     </main>
   );
 }

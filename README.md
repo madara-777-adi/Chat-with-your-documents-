@@ -13,8 +13,12 @@ The frontend is available at http://localhost:3000 and the backend health
 endpoint at http://localhost:4000/health. Sign up at `/signup`; the protected
 `/dashboard` displays the signed-in email and links to `/chat`. The chat page
 retrieves only the signed-in user's ready, current-version document chunks and
-returns answers with page citations. Document upload and parsing are not
-implemented yet.
+returns answers with page citations. The dashboard also accepts PDF, TXT, and
+Markdown uploads up to 20 MB. Processing is asynchronous; PDFs are limited to
+300 pages, scanned/image-only PDFs and password-protected PDFs are rejected,
+and extracted text is indexed into page-scoped chunks. Aligned PDF table rows
+are preserved as Markdown. Uploads are stored in the persistent
+`document_uploads` Docker volume.
 
 ## Run backend tests
 
@@ -47,9 +51,9 @@ npm run eval
 
 It generates a temporary five-page fixture PDF, seeds the fixture's known page
 text as chunks, embeds five questions with Gemini, and prints a hit or miss for
-each expected page. The pages are seeded directly because PDF parsing is not
-implemented; this evaluates retrieval and page selection, not PDF extraction or
-table parsing. Eval data is deleted when the run finishes.
+each expected page. The pages are seeded directly, so this evaluates retrieval
+and page selection, not PDF extraction or table parsing. Eval data is deleted
+when the run finishes.
 
 ## Database and authentication
 
@@ -82,6 +86,15 @@ the auth middleware. Chunks reference both their document and its owner, and
 cascade on document or user deletion. Do not build document queries from a
 user ID supplied by the request.
 
+Uploads are validated by extension, content signature, UTF-8 validity, and
+size before a `processing` row is returned. Parsing and embedding run
+asynchronously; failures are reported on the document status. Replacing a
+document name stages a new version while retaining the old ready version, then
+in one transaction inserts the new chunks, deletes older-version chunks and
+rows, and marks the replacement ready. Failed replacements leave the old
+version and its file intact. Deleting a document removes all versions, chunks,
+and stored files for that name.
+
 ## Product rules
 
 - Ground answers only in the user's documents and cite document name and page.
@@ -95,7 +108,8 @@ user ID supplied by the request.
 - Keep secrets out of the repository; `.env` is ignored and `.env.example`
   contains placeholders only.
 
-## What is not built yet
+## Upload limitations
 
-Upload, parsing, table extraction, and document version replacement remain out
-of scope for this step.
+PDF table detection uses text positioning and spacing heuristics. It works for
+aligned text-based tables but may misidentify columns in irregular layouts;
+image-based tables are not OCR'd. Each page must contain extractable text.
